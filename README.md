@@ -38,6 +38,17 @@ ONNX Runtime 静态链接进可执行文件，不用另装。
 文件夹与 zip 里往下找两层，找到哪个认哪个，所以 `kws export` 的整个输出目录打个 zip 直接拖进来就行。
 再导一次同一级就替换旧的；侧栏 ✖ 卸下。两级的关键词或采样率对不上时整次导入作废，原来的模型不动。
 
+导入成功的 bundle 会复制一份到数据目录，下次启动自动载入，原来的文件夹或 zip 删了也不影响：
+
+| 系统 | 目录 |
+| --- | --- |
+| macOS | `~/Library/Application Support/kwscope/bundles/` |
+| Linux | `~/.local/share/kwscope/bundles/` |
+| Windows | `%APPDATA%\kwscope\bundles\` |
+
+一级、二级各占一个子目录（`stage_one/`、`stage_two/`）。再导一次同一级就整份换掉；✖ 卸下时也从这里删掉，
+下次启动就不再载入。启动时先载这里的，`--import` 带的随后导入，会替换同一级。
+
 导入后：
 
 - 麦克风或录音先重采样到 bundle 的采样率（通常 16 kHz），模型和频谱都读这一份；

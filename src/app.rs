@@ -1,6 +1,7 @@
 use crate::audio::{self, Input};
 use crate::axis::Scale;
 use crate::colormap::Colormap;
+use crate::library::Library;
 use crate::spectrogram::{Layout, Resolution, Spectrogram, MAX_ROWS};
 use crate::strip::{self, Strip};
 use crate::worker::{self, Cmd, FileView, Handle, Reply};
@@ -196,7 +197,9 @@ pub struct App {
     error: Option<String>,
     busy: bool,
 
+    /// 设备列表在下拉打开的那一帧重扫，插拔后不用重启
     devices: Vec<String>,
+    devices_open: bool,
     /// 选中的设备；`None` 是系统默认。只记名字，直播在听时才开。
     device: Option<String>,
     /// 只在直播在听时有：持有即录音。
@@ -223,6 +226,8 @@ pub struct App {
     dropped: u64,
 
     updater: appkit::ui::Updater,
+    /// 导入过的 bundle 存在这里，启动时载入；找不到数据目录时没有。
+    library: Option<Library>,
 }
 
 impl App {
@@ -233,7 +238,13 @@ impl App {
         audio: Option<PathBuf>,
     ) -> Self {
         let ctx = cc.egui_ctx.clone();
-        let worker = worker::spawn(move || ctx.request_repaint(), DEFAULT_T1, DEFAULT_T2);
+        let library = Library::for_app(identity.name);
+        let worker = worker::spawn(
+            move || ctx.request_repaint(),
+            DEFAULT_T1,
+            DEFAULT_T2,
+            library.clone(),
+        );
         let colormap = Colormap::Magma;
         let mut app = Self {
             worker,
@@ -243,6 +254,7 @@ impl App {
             error: None,
             busy: false,
             devices: audio::input_device_names(),
+            devices_open: false,
             device: None,
             input: None,
             resampler: None,
@@ -267,7 +279,13 @@ impl App {
             selected: None,
             dropped: 0,
             updater: appkit::ui::Updater::new(identity, &cc.egui_ctx),
+            library,
         };
+        // 先载上次留下的，命令行 --import 的再换上去
+        if let Some(lib) = app.library.as_ref().filter(|l| l.has_any()) {
+            let root = lib.root().to_path_buf();
+            app.import(root);
+        }
         for path in bundles {
             app.import(path);
         }
@@ -502,10 +520,15 @@ impl App {
                 let live = matches!(self.source, Source::Live { .. });
                 let paused = matches!(self.source, Source::Live { paused: true });
                 let mut chosen = None;
+                let mut open = false;
                 egui::ComboBox::from_id_salt("device")
                     .width(220.0)
                     .selected_text(self.device.as_deref().unwrap_or("Default input"))
                     .show_ui(ui, |ui| {
+                        open = true;
+                        if !self.devices_open {
+                            self.devices = audio::input_device_names();
+                        }
                         for name in &self.devices {
                             if ui
                                 .selectable_label(self.device.as_ref() == Some(name), name)
@@ -515,9 +538,7 @@ impl App {
                             }
                         }
                     });
-                if ui.button("⟳").on_hover_text("Rescan devices").clicked() {
-                    self.devices = audio::input_device_names();
-                }
+                self.devices_open = open;
                 if chosen.is_some() && (chosen != self.device || !live) {
                     self.switch_device(chosen);
                 }
@@ -669,6 +690,17 @@ impl App {
                 .small()
                 .weak(),
         );
+        if let Some(lib) = &self.library {
+            ui.label(
+                RichText::new("Imports are kept and load at start")
+                    .small()
+                    .weak(),
+            )
+            .on_hover_text(format!(
+                "Copied to {}; ✖ removes them from there too",
+                lib.root().display()
+            ));
+        }
         let mut unload = (false, false);
         match &self.one {
             Some(one) => {

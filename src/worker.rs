@@ -3,6 +3,7 @@
 //! 每次重开直播或换文件，界面先把 `epoch` 加一再发命令；线程跑长活时看它，
 //! 变了就放弃，回的消息也带着它，界面丢掉过时的。
 
+use crate::library::{Library, Stage};
 use crate::spectrogram::Spectrogram;
 use kwscope::kws::adapter::{self, Model, StageOneInfo, StageOneModel, StageTwoInfo};
 use kwscope::kws::detector::DetectorConfig;
@@ -97,7 +98,13 @@ impl Handle {
     }
 }
 
-pub fn spawn(wake: impl Fn() + Send + 'static, t1: f64, t2: f64) -> Handle {
+/// `library` 为 `Some` 时，导入成功的 bundle 存一份进去，卸下时从里面删掉。
+pub fn spawn(
+    wake: impl Fn() + Send + 'static,
+    t1: f64,
+    t2: f64,
+    library: Option<Library>,
+) -> Handle {
     let (tx, cmds) = channel();
     let (replies, rx) = channel();
     let epoch = Arc::new(AtomicU64::new(0));
@@ -113,6 +120,7 @@ pub fn spawn(wake: impl Fn() + Send + 'static, t1: f64, t2: f64) -> Handle {
         file: None,
         t1,
         t2,
+        library,
     };
     std::thread::Builder::new()
         .name("kws".into())
@@ -145,6 +153,7 @@ struct Worker {
     file: Option<OpenFile>,
     t1: f64,
     t2: f64,
+    library: Option<Library>,
 }
 
 impl Worker {
@@ -178,13 +187,28 @@ impl Worker {
                 stage_two,
             } => {
                 self.reclaim();
+                let mut gone = vec![];
                 if stage_one {
                     self.stage_one = None;
+                    gone.push(Stage::One);
                 }
                 if stage_two {
                     self.judge = None;
+                    gone.push(Stage::Two);
                 }
+                // 不删掉的话下次启动又载回来；删完再回，界面收到时库里已经没了
+                let errors: Vec<String> = match &self.library {
+                    Some(lib) => gone
+                        .into_iter()
+                        .filter_map(|stage| lib.remove(stage).err())
+                        .map(|e| format!("{e:#}"))
+                        .collect(),
+                    None => vec![],
+                };
                 self.models();
+                for e in errors {
+                    self.fail(e);
+                }
             }
             Cmd::Live { epoch } => {
                 self.file = None;
@@ -279,13 +303,29 @@ impl Worker {
                 return self.fail(format!("{}: {e}", path.display()));
             }
         }
+        let mut keep = vec![];
         if let Some(m) = one {
+            keep.push((Stage::One, m.info().root.clone()));
             self.stage_one = Some(m);
         }
         if let Some(m) = two {
+            keep.push((Stage::Two, m.info().root.clone()));
             self.judge = Some(Judge::new(m, self.t2));
         }
+        // 模型已经读进内存；存一份是为了下次启动，存不下只报错，这次照用。
+        // 存完再回 Models，界面收到时库里已经是新的
+        let errors: Vec<String> = match &self.library {
+            Some(lib) => keep
+                .into_iter()
+                .filter_map(|(stage, root)| lib.store(stage, &root).err())
+                .map(|e| format!("loaded, but not kept for next start: {e:#}"))
+                .collect(),
+            None => vec![],
+        };
         self.models();
+        for e in errors {
+            self.fail(e);
+        }
     }
 
     fn live(&mut self, samples: Vec<f32>, epoch: u64) {
@@ -469,7 +509,7 @@ mod tests {
 
     #[test]
     fn live_pushes_in_any_chunking_give_kws_stream_triggers() {
-        let h = spawn(|| {}, 0.553, 0.455);
+        let h = spawn(|| {}, 0.553, 0.455, None);
         let info = loaded(&h);
         let epoch = h.bump();
         h.send(Cmd::Live { epoch });
@@ -509,7 +549,7 @@ mod tests {
 
     #[test]
     fn opening_a_file_replays_with_new_thresholds() {
-        let h = spawn(|| {}, 0.553, 0.455);
+        let h = spawn(|| {}, 0.553, 0.455, None);
         loaded(&h);
         let epoch = h.bump();
         h.send(Cmd::Open {
@@ -591,7 +631,7 @@ mod tests {
         // 随机初始化的二级在 t2 = 1.2 下全拒，拒绝不锁定：比只有一级时多
         assert!(!want.is_empty() && want.iter().all(|&(_, accepted, _)| !accepted));
 
-        let h = spawn(|| {}, DEFAULT_T1, DEFAULT_T2);
+        let h = spawn(|| {}, DEFAULT_T1, DEFAULT_T2, None);
         loaded(&h);
         let open = |h: &Handle| {
             let epoch = h.bump();
@@ -626,5 +666,45 @@ mod tests {
         };
         assert_eq!(key(&open(&h)), want);
         assert_eq!(key(&open(&h)), want);
+    }
+
+    fn models(h: &Handle) -> (Option<StageOneInfo>, Option<StageTwoInfo>) {
+        let Reply::Models { one, two } = next(h) else {
+            panic!("expected models")
+        };
+        (one, two)
+    }
+
+    #[test]
+    fn imports_are_kept_and_come_back_in_a_new_worker_until_unloaded() {
+        use crate::app::{DEFAULT_T1, DEFAULT_T2};
+        let dir = crate::library::tests::scratch("worker-library");
+        let lib = Library::at(dir.join("bundles"));
+        let h = spawn(|| {}, DEFAULT_T1, DEFAULT_T2, Some(lib.clone()));
+        // 两级一起：fixtures/bundles 往下一层就是 stage_one、stage_two
+        h.send(Cmd::Import(fixtures().join("bundles")));
+        let (one, two) = models(&h);
+        assert!(one.is_some() && two.is_some());
+        assert!(lib.root().join("stage_one/stage_one.json").is_file());
+        assert!(lib.root().join("stage_two/stage_two.json").is_file());
+        drop(h);
+
+        // 下次启动：界面把库的根目录整个导入
+        let h = spawn(|| {}, DEFAULT_T1, DEFAULT_T2, Some(lib.clone()));
+        assert!(lib.has_any());
+        h.send(Cmd::Import(lib.root().to_path_buf()));
+        let (one, two) = models(&h);
+        assert_eq!(one.unwrap().root, lib.root().join("stage_one"));
+        assert_eq!(two.unwrap().root, lib.root().join("stage_two"));
+
+        h.send(Cmd::Unload {
+            stage_one: false,
+            stage_two: true,
+        });
+        let (one, two) = models(&h);
+        assert!(one.is_some() && two.is_none());
+        assert!(lib.root().join("stage_one").is_dir());
+        assert!(!lib.root().join("stage_two").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

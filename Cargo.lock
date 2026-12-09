@@ -2112,6 +2112,7 @@ dependencies = [
  "clap",
  "claxon",
  "cpal",
+ "dirs",
  "eframe",
  "hound",
  "ort",
