@@ -197,7 +197,9 @@ pub struct App {
     error: Option<String>,
     busy: bool,
 
+    /// 设备列表在下拉打开的那一帧重扫，插拔后不用重启
     devices: Vec<String>,
+    devices_open: bool,
     /// 选中的设备；`None` 是系统默认。只记名字，直播在听时才开。
     device: Option<String>,
     /// 只在直播在听时有：持有即录音。
@@ -252,6 +254,7 @@ impl App {
             error: None,
             busy: false,
             devices: audio::input_device_names(),
+            devices_open: false,
             device: None,
             input: None,
             resampler: None,
@@ -517,10 +520,15 @@ impl App {
                 let live = matches!(self.source, Source::Live { .. });
                 let paused = matches!(self.source, Source::Live { paused: true });
                 let mut chosen = None;
+                let mut open = false;
                 egui::ComboBox::from_id_salt("device")
                     .width(220.0)
                     .selected_text(self.device.as_deref().unwrap_or("Default input"))
                     .show_ui(ui, |ui| {
+                        open = true;
+                        if !self.devices_open {
+                            self.devices = audio::input_device_names();
+                        }
                         for name in &self.devices {
                             if ui
                                 .selectable_label(self.device.as_ref() == Some(name), name)
@@ -530,9 +538,7 @@ impl App {
                             }
                         }
                     });
-                if ui.button("⟳").on_hover_text("Rescan devices").clicked() {
-                    self.devices = audio::input_device_names();
-                }
+                self.devices_open = open;
                 if chosen.is_some() && (chosen != self.device || !live) {
                     self.switch_device(chosen);
                 }
