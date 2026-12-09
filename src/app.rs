@@ -1,6 +1,7 @@
 use crate::audio::{self, Input};
 use crate::axis::Scale;
 use crate::colormap::Colormap;
+use crate::library::Library;
 use crate::spectrogram::{Layout, Resolution, Spectrogram, MAX_ROWS};
 use crate::strip::{self, Strip};
 use crate::worker::{self, Cmd, FileView, Handle, Reply};
@@ -223,6 +224,8 @@ pub struct App {
     dropped: u64,
 
     updater: appkit::ui::Updater,
+    /// 导入过的 bundle 存在这里，启动时载入；找不到数据目录时没有。
+    library: Option<Library>,
 }
 
 impl App {
@@ -233,7 +236,13 @@ impl App {
         audio: Option<PathBuf>,
     ) -> Self {
         let ctx = cc.egui_ctx.clone();
-        let worker = worker::spawn(move || ctx.request_repaint(), DEFAULT_T1, DEFAULT_T2);
+        let library = Library::for_app(identity.name);
+        let worker = worker::spawn(
+            move || ctx.request_repaint(),
+            DEFAULT_T1,
+            DEFAULT_T2,
+            library.clone(),
+        );
         let colormap = Colormap::Magma;
         let mut app = Self {
             worker,
@@ -267,7 +276,13 @@ impl App {
             selected: None,
             dropped: 0,
             updater: appkit::ui::Updater::new(identity, &cc.egui_ctx),
+            library,
         };
+        // 先载上次留下的，命令行 --import 的再换上去
+        if let Some(lib) = app.library.as_ref().filter(|l| l.has_any()) {
+            let root = lib.root().to_path_buf();
+            app.import(root);
+        }
         for path in bundles {
             app.import(path);
         }
@@ -669,6 +684,17 @@ impl App {
                 .small()
                 .weak(),
         );
+        if let Some(lib) = &self.library {
+            ui.label(
+                RichText::new("Imports are kept and load at start")
+                    .small()
+                    .weak(),
+            )
+            .on_hover_text(format!(
+                "Copied to {}; ✖ removes them from there too",
+                lib.root().display()
+            ));
+        }
         let mut unload = (false, false);
         match &self.one {
             Some(one) => {

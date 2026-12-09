@@ -12,6 +12,8 @@ appkit = { git = "https://github.com/soundadam/appkit", tag = "rust/v0.3.0", fea
 clap = { version = "4", features = ["derive"] }
 claxon = "0.4"
 cpal = "0.15"
+# 数据目录：导入过的 bundle 存在 <data_dir>/kwscope/bundles
+dirs = "6"
 eframe = { version = "0.29", features = ["wgpu"] }
 hound = "3.5"
 # 和训练侧同一个推理库；以后的 int8（MatMulInteger、QDQ 图）也跑这个。预编译库静态链接进可执行文件

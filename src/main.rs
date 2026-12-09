@@ -7,6 +7,7 @@ mod axis;
 mod cli;
 mod colormap;
 mod dsp;
+mod library;
 mod spectrogram;
 mod strip;
 mod worker;
