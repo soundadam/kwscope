@@ -1,14 +1,12 @@
 ---
 title: Kwscope
-excerpt: 语音唤醒模型的测试台：导入 ONNX 模型，对着麦克风说或打开录音，每次触发都标在频谱上。
+excerpt: 唤醒词模型的测试台：导入 ONNX bundle，对着麦克风说或打开录音，每次触发直接标在频谱上。
 weight: 40
 presentation:
   category: 语音 / macOS + Linux + Windows
-  label: 用 Homebrew 安装
   command:
     - brew trust --tap soundadam/tap
     - brew install --cask soundadam/tap/kwscope
-  note: 单个可执行文件。不带模型。从 GitHub Releases 自动更新。
 registry:
   github: soundadam/kwscope
   homebrew: soundadam/tap/kwscope
@@ -18,8 +16,8 @@ release:
   license: Apache-2.0
 modules:
   - type: promo
-    description: "{title} 是语音唤醒（KWS）模型的测试台。导入一级模型和可选的二级复核器，对着麦克风说或打开一段 wav / flac，每次触发都标在频谱上，下方是逐帧分数。"
-    line: "{title} {version} 以 {license} 开源，用 Rust 写成，macOS、Linux、Windows 各一个可执行文件。"
+    description: "{title} 是唤醒词模型的测试台。导入一级模型与可选的二级复核器，对着麦克风说话或打开一段 WAV / FLAC 录音，每次触发直接标在频谱上，下方画出逐帧分数。"
+    line: "{title} {version} 以 {license} 开源，用 Rust 写成并静态链接 ONNX Runtime，macOS Apple Silicon、Linux 与 Windows 各一个原生可执行文件。"
     actions:
       - label: 文档
         url: "{docs}"
@@ -28,20 +26,19 @@ modules:
 
   - type: snapshot
     title: 和训练侧逐帧一致
-    body: "{title} 复现训练侧的流式运行时：同样的前端、带缓存的逐块前向、同样的检测器和二级读取区间。测试用一段录音逐帧比对特征、logit 和触发。"
-    note: "{title} 本身不带模型，唤醒模型的权重目前尚未开源。"
+    body: "{title} 复现训练侧的流式运行时：同样的声学前端、带缓存的逐块前向、同样的检测器与二级读取区间。回归测试拿同一段录音逐帧比对特征、logit 与触发结果。"
+    note: "{title} 不内置模型，唤醒权重尚未开源；macOS 需 Apple Silicon 与 13.4 及以上版本。"
     metrics:
       - value: 两级
         label: 一级听词，二级复核
       - value: 逐帧
-        label: 和训练侧的运行时对齐
+        label: 与训练侧流式运行时对齐
       - value: "{version}"
         label: "当前版本 · {license}"
 
   - type: section
     title: 触发标在哪里
-    index: 1/3
-    lede: 绿色是收下的唤醒，红色虚线框是二级拦下的误报，上面的数字是二级的把握。下方是一级的分数曲线和阈值线。
+    lede: 绿色实底是收下的唤醒，红色虚线框是二级拦下的误报，框上标着二级 logit；下方是一级逐帧分数曲线与阈值线。
 
   - type: media
     image: triggers.webp
@@ -50,11 +47,9 @@ modules:
 
   - type: section
     title: 拖动阈值，即时重判
-    index: 2/3
-    lede: 拖动 t1、t2，打开的录音立即重判，可以看到哪些触发多出、哪些消失。
+    lede: 一级分数与二级 logit 都留在内存里。拖动 t1、t2 滑块，已打开的录音立即重判，多出或消失的触发当场标出来。
 
   - type: section
-    title: 实时，或批量
-    index: 3/3
-    lede: 接上麦克风时频谱随声音滚动，触发一出就标上。批量跑录音用 `kwscope stream`，每个触发一行 JSON。
+    title: 实时听，也能批量跑
+    lede: 接上麦克风，频谱随声音滚动，触发一出即标；批量跑录音用 `kwscope stream`，不开窗口，每次触发向 stdout 打一行 JSON。
 ---
